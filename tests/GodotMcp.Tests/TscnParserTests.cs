@@ -176,6 +176,42 @@ public class GodotValueTests
     }
 
     [Fact]
+    public void Parse_KeepsNonAsciiCharactersInLiteralAndEscapedForm()
+    {
+        Assert.Equal("é", Assert.IsType<GodotString>(GodotValue.Parse("\"é\"")).Value);
+        var escaped = Assert.IsType<GodotString>(GodotValue.Parse("\"\\u00e9\""));
+        Assert.Equal("é", escaped.Value);
+        Assert.Equal("\"é\"", escaped.ToTscnString());
+    }
+
+    [Fact]
+    public void Parse_ReadsSupplementaryPlaneEscapeAsSurrogatePair()
+    {
+        var value = Assert.IsType<GodotString>(GodotValue.Parse("\"\\U01F600\""));
+        Assert.Equal("😀", value.Value);
+        Assert.Equal("\"😀\"", value.ToTscnString());
+        Assert.Equal(value, GodotValue.Parse(value.ToTscnString()));
+    }
+
+    [Theory]
+    [InlineData("\"\\uZZZZ\"")]
+    [InlineData("\"\\u+041\"")]
+    [InlineData("\"\\uD800\"")]
+    [InlineData("\"\\UFFFFFF\"")]
+    [InlineData("\"\\u00")]
+    public void Parse_RejectsInvalidUnicodeEscapes(string text)
+    {
+        Assert.Throws<GodotParseException>(() => GodotValue.Parse(text));
+    }
+
+    [Fact]
+    public void Parse_InvalidUnicodeEscapeReportsPosition()
+    {
+        var ex = Assert.Throws<GodotParseException>(() => GodotValue.Parse("\"\\uZZZZ\""));
+        Assert.Equal(3, ex.Position);
+    }
+
+    [Fact]
     public void GodotFloat_WritesIntegralValuesWithDecimalPoint()
     {
         Assert.Equal("2.0", new GodotFloat(2).ToTscnString());

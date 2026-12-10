@@ -160,6 +160,12 @@ public sealed class GodotValueReader
 
                 var e = Current;
                 Position++;
+                if (e is 'u' or 'U')
+                {
+                    sb.Append(ReadUnicodeEscape(e == 'u' ? 4 : 6));
+                    continue;
+                }
+
                 sb.Append(e switch
                 {
                     'n' => '\n',
@@ -167,8 +173,6 @@ public sealed class GodotValueReader
                     'r' => '\r',
                     'b' => '\b',
                     'f' => '\f',
-                    'u' => ReadUnicodeEscape(4),
-                    'U' => ReadUnicodeEscape(6),
                     _ => e
                 });
             }
@@ -180,16 +184,28 @@ public sealed class GodotValueReader
         return sb.ToString();
     }
 
-    char ReadUnicodeEscape(int digits)
+    /// <summary>
+    /// Reads the <paramref name="digits"/> hex digits of a <c>\u</c> (4) or <c>\U</c> (6) escape and returns the
+    /// code point as a string, so values above U+FFFF become a surrogate pair.
+    /// </summary>
+    /// <exception cref="GodotParseException">Fewer digits remain, a non-hex digit is present, or the code point is a surrogate or above U+10FFFF.</exception>
+    string ReadUnicodeEscape(int digits)
     {
+        var start = Position;
         if (Position + digits > _text.Length)
         {
-            throw new GodotParseException("Truncated unicode escape", Position);
+            throw new GodotParseException("Truncated unicode escape", start);
         }
 
         var hex = _text.Substring(Position, digits);
         Position += digits;
-        return (char)int.Parse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        if (!int.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var codePoint)
+            || codePoint is >= 0xD800 and <= 0xDFFF or > 0x10FFFF)
+        {
+            throw new GodotParseException($"Invalid unicode escape '{hex}'", start);
+        }
+
+        return char.ConvertFromUtf32(codePoint);
     }
 
     GodotValue ReadNumber()
@@ -374,23 +390,5 @@ public sealed class GodotValueReader
             }
         }
         return new GodotDictionary(entries);
-    }
-
-    GodotValue ReadRawValue()
-    {
-        var start = Position;
-        // Read until we hit a delimiter that would end a property value
-        while (!AtEnd)
-        {
-            var c = Current;
-            if (char.IsWhiteSpace(c) || c == '\n' || c == '\r' || c == ';')
-            {
-                break;
-            }
-
-            Position++;
-        }
-        var rawText = _text.Substring(start, Position - start).Trim();
-        return new GodotRawValue(rawText);
     }
 }
