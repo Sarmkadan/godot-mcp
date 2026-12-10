@@ -29,8 +29,8 @@ public sealed record GodotExecutable
                 nameof(path));
         }
 
-        ExecutableAllowlist.Validate(absolutePath);
-        Path = absolutePath;
+        // Launch the resolved file, not the symlink, so a later symlink swap cannot redirect execution.
+        Path = ExecutableAllowlist.ResolveAllowlisted(absolutePath);
     }
 
     /// <summary>
