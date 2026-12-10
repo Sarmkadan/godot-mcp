@@ -29,7 +29,7 @@ else
 var builder = Host.CreateApplicationBuilder(args);
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
-var projectRoot = args.FirstOrDefault() ?? Environment.GetEnvironmentVariable("GODOT_PROJECT") ?? Environment.CurrentDirectory;
+var projectRoot = config.ProjectRoot ?? Environment.GetEnvironmentVariable("GODOT_PROJECT") ?? Environment.CurrentDirectory;
 builder.Services.AddHeadlessRunnerOptions(builder.Configuration, projectRoot);
 builder.Services.AddSingleton(sp => new ProjectLocator(projectRoot, sp.GetRequiredService<IOptions<HeadlessRunnerOptions>>()));
 builder.Services.AddProjectAnalyzerOptions(builder.Configuration);
