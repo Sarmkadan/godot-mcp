@@ -8,6 +8,7 @@ namespace GodotMcp.Tests;
 /// Scene and script path validation before a headless run. No Godot process is started:
 /// every case either throws before launch or returns from validation.
 /// </summary>
+[Collection("ExecutableAllowlist")]
 public sealed class GodotExecutableScenePathTests : IDisposable
 {
     private readonly string _tempRoot;

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Security;
+using System.Text;
 using GodotMcp.Core.Project;
 
 namespace GodotMcp.Core.Editor;
@@ -97,28 +98,36 @@ public sealed record GodotExecutable
         return result.ExitCode == 0 ? result.Stdout.Trim() : null;
     }
 
+    /// <summary>
+    /// Runs the executable with the given arguments and captures its output.
+    /// </summary>
+    /// <param name="arguments">Arguments passed as-is; no shell is involved, so characters such as '&amp;' are literal</param>
+    /// <param name="workingDirectory">Working directory for the process, or null for the current directory</param>
+    /// <param name="timeout">Time after which the process tree is killed. Output produced until then is returned with <see cref="GodotRunResult.TimedOut"/> set</param>
+    /// <param name="onOutputLine">Optional callback invoked for every stdout and stderr line as it arrives; may be called from multiple threads</param>
+    /// <param name="cancellationToken">Cancels the run; the process tree is killed and an <see cref="OperationCanceledException"/> is thrown</param>
+    /// <param name="maxOutputBytes">Maximum UTF-8 bytes kept for each of stdout and stderr, or null for no limit. Output beyond the limit is dropped and a marker line is appended. <paramref name="onOutputLine"/> still receives every line</param>
+    /// <exception cref="ArgumentException">Thrown if arguments contains a null element</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown if maxOutputBytes is zero or negative</exception>
     public async Task<GodotRunResult> RunAsync(
         IReadOnlyList<string> arguments,
         string? workingDirectory,
         TimeSpan timeout,
         Action<string>? onOutputLine = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        long? maxOutputBytes = null)
     {
-        // Validate arguments for security issues
         foreach (var arg in arguments)
         {
             if (arg is null)
             {
                 throw new ArgumentException("Arguments collection contains null element", nameof(arguments));
             }
+        }
 
-            // Check for command injection patterns
-            if (arg.Contains(';') || arg.Contains('&') || arg.Contains('|') || arg.Contains('`'))
-            {
-                throw new ArgumentException(
-                    $"Argument contains forbidden characters that could enable command injection: '{arg}'",
-                    nameof(arguments));
-            }
+        if (maxOutputBytes is not null)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxOutputBytes.Value);
         }
 
         var psi = new ProcessStartInfo(Path)
@@ -135,8 +144,9 @@ public sealed record GodotExecutable
         }
 
         using var process = new Process { StartInfo = psi };
-        var stdout = new List<string>();
-        var stderr = new List<string>();
+        var limit = maxOutputBytes ?? long.MaxValue;
+        var stdout = new BoundedOutput(limit);
+        var stderr = new BoundedOutput(limit);
 
         process.OutputDataReceived += (_, e) =>
         {
@@ -177,72 +187,79 @@ public sealed record GodotExecutable
         {
             timedOut = !cancellationToken.IsCancellationRequested;
 
-            // Enhanced process termination with retry and fallback
-            try
-            {
-                KillProcessTree(process.Id);
-            }
-            catch (Exception ex) when (ex is InvalidOperationException)
-            {
-                // Process may have already terminated
-            }
-
+            KillProcessTree(process);
             cancellationToken.ThrowIfCancellationRequested();
         }
 
+        // Let the redirected-stream readers reach EOF so the last lines are captured.
+        // Bounded so a grandchild that inherited the pipes cannot block the caller forever.
+        process.WaitForExit(OutputDrainTimeoutMilliseconds);
         stopwatch.Stop();
 
         return new GodotRunResult(
             timedOut ? -1 : process.ExitCode,
-            string.Join('\n', stdout),
-            string.Join('\n', stderr),
+            stdout.ToString(),
+            stderr.ToString(),
             stopwatch.Elapsed,
             timedOut);
     }
 
+    private const int OutputDrainTimeoutMilliseconds = 5000;
+
     /// <summary>
-    /// Recursively kills a process and its entire process tree.
+    /// Kills a process and all of its descendants. Does nothing if the process has already exited.
     /// </summary>
-    /// <param name="processId">The process ID to kill</param>
-    /// <exception cref="InvalidOperationException">Thrown if process killing fails</exception>
-    private static void KillProcessTree(int processId)
+    /// <param name="process">The started process to kill</param>
+    private static void KillProcessTree(Process process)
     {
         try
         {
-            // First try the built-in method (available on .NET 8+)
-            #if NET8_0_OR_GREATER
-            System.Diagnostics.Process.GetProcessById(processId).Kill(entireProcessTree: true);
-            #else
-            // Fallback for older .NET versions
-            KillProcessTreeFallback(processId);
-            #endif
+            process.Kill(entireProcessTree: true);
         }
-        catch (Exception ex) when (ex is not InvalidOperationException)
+        catch (InvalidOperationException)
         {
-            throw new InvalidOperationException(
-                $"Failed to kill process tree for PID {processId}",
-                ex);
+            // Process has already exited
         }
     }
 
     /// <summary>
-    /// Fallback process tree killing for .NET versions before 8.0
+    /// Thread-safe collector for the lines of one redirected stream. Keeps lines until the byte limit is reached, then drops the rest.
     /// </summary>
-    private static void KillProcessTreeFallback(int parentId)
+    private sealed class BoundedOutput(long maxBytes)
     {
-        try
+        private readonly object _gate = new();
+        private readonly List<string> _lines = [];
+        private long _bytes;
+        private bool _truncated;
+
+        public void Add(string line)
         {
-            // Try to kill the parent process first
-            using var parentProcess = System.Diagnostics.Process.GetProcessById(parentId);
-            parentProcess.Kill(entireProcessTree: true);
+            lock (_gate)
+            {
+                if (_truncated)
+                {
+                    return;
+                }
+
+                var size = Encoding.UTF8.GetByteCount(line);
+                if (size > maxBytes - _bytes)
+                {
+                    _truncated = true;
+                    _lines.Add($"[output truncated: limit of {maxBytes} bytes reached]");
+                    return;
+                }
+
+                _bytes += size;
+                _lines.Add(line);
+            }
         }
-        catch (ArgumentException)
+
+        public override string ToString()
         {
-            // Process already exited
-        }
-        catch (InvalidOperationException)
-        {
-            // Process doesn't exist or no permission
+            lock (_gate)
+            {
+                return string.Join('\n', _lines);
+            }
         }
     }
 }
