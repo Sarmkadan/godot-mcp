@@ -21,6 +21,7 @@ public sealed class ResourceTools(ProjectLocator locator)
     /// <returns>Result containing success status, new path, and message.</returns>
     /// <exception cref="ArgumentException">Thrown when oldPath or newPath is null or empty.</exception>
     /// <exception cref="FileNotFoundException">Thrown when the resource at oldPath does not exist.</exception>
+    /// <exception cref="IOException">Thrown when newPath (or its .import sidecar) already exists. Nothing is moved or rewritten in that case.</exception>
     [McpServerTool(Name = "godot_move_resource")]
     [Description("Moves or renames a scene, script, or resource file and updates all references across the project.")]
     public async Task<MutationResult> MoveResourceAsync(
@@ -32,8 +33,7 @@ public sealed class ResourceTools(ProjectLocator locator)
         ArgumentException.ThrowIfNullOrEmpty(newPath);
 
         var project = locator.Resolve(projectPath);
-        var projectRoot = Path.GetFullPath(projectPath ?? ".");
-        
+
         var oldAbsolute = project.ResolveResPath(oldPath);
         var newAbsolute = project.ResolveResPath(newPath);
 
@@ -42,25 +42,14 @@ public sealed class ResourceTools(ProjectLocator locator)
             throw new FileNotFoundException($"Resource not found: {oldPath}", oldPath);
         }
 
-        var touchedFiles = new List<string>();
+        var oldSidecar = oldAbsolute + ".import";
+        var newSidecar = newAbsolute + ".import";
+        var hasSidecar = File.Exists(oldSidecar);
 
-        foreach (var file in Directory.EnumerateFiles(projectRoot, "*", SearchOption.AllDirectories))
+        // Refuse instead of overwriting: a move over an existing file would silently destroy it.
+        if (File.Exists(newAbsolute) || (hasSidecar && File.Exists(newSidecar)))
         {
-            if (!file.EndsWith(".tscn", StringComparison.OrdinalIgnoreCase) &&
-                !file.EndsWith(".tres", StringComparison.OrdinalIgnoreCase) &&
-                !file.EndsWith("project.godot", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var content = await File.ReadAllTextAsync(file);
-            var updatedContent = content.Replace(oldPath, newPath);
-
-            if (updatedContent != content)
-            {
-                await File.WriteAllTextAsync(file, updatedContent);
-                touchedFiles.Add(project.ToResPath(file));
-            }
+            throw new IOException($"Destination already exists: {newPath}");
         }
 
         var newDirectory = Path.GetDirectoryName(newAbsolute);
@@ -68,11 +57,47 @@ public sealed class ResourceTools(ProjectLocator locator)
         {
             Directory.CreateDirectory(newDirectory);
         }
-        
-        File.Move(oldAbsolute, newAbsolute, overwrite: true);
+
+        // Move before rewriting references, so a failed move leaves the project unchanged.
+        File.Move(oldAbsolute, newAbsolute);
+        if (hasSidecar)
+        {
+            try
+            {
+                File.Move(oldSidecar, newSidecar);
+            }
+            catch
+            {
+                File.Move(newAbsolute, oldAbsolute);
+                throw;
+            }
+        }
+
+        var oldResPath = project.ToResPath(oldAbsolute);
+        var newResPath = project.ToResPath(newAbsolute);
+        var touchedFiles = new List<string>();
+
+        foreach (var resFile in project.EnumerateFiles(".tscn", ".tres", ".gd", ".cs", ".gdshader", ".import", ".godot"))
+        {
+            var file = project.ResolveResPath(resFile);
+            var content = await File.ReadAllTextAsync(file);
+            var updatedContent = ReplaceQuotedPath(content, oldResPath, newResPath);
+
+            if (updatedContent != content)
+            {
+                await File.WriteAllTextAsync(file, updatedContent);
+                touchedFiles.Add(resFile);
+            }
+        }
 
         return new MutationResult(true, newPath, $"Moved resource to {newPath}, updated {touchedFiles.Count} file(s).");
     }
+
+    // Only complete quoted paths are rewritten: "res://ui/a" must not match "res://ui/ab" or "res://ui/a.gd".
+    static string ReplaceQuotedPath(string content, string oldResPath, string newResPath) =>
+        content
+            .Replace($"\"{oldResPath}\"", $"\"{newResPath}\"", StringComparison.Ordinal)
+            .Replace($"'{oldResPath}'", $"'{newResPath}'", StringComparison.Ordinal);
 
     [McpServerTool(Name = "godot_read_resource"), Description("Read a .tres/.tscn file and return its raw text content.")]
     public string ReadResource([Description("Resource path as res:// or project-relative")] string resourcePath, string? projectPath = null) =>
