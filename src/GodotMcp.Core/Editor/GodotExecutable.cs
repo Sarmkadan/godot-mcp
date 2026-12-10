@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Security;
+using GodotMcp.Core.Project;
 
 namespace GodotMcp.Core.Editor;
 
@@ -32,11 +33,12 @@ public sealed record GodotExecutable
     }
 
     /// <summary>
-    /// Validates that a scene path is project-relative and safe to execute.
+    /// Validates that a scene path resolves to an existing file inside the project.
     /// </summary>
-    /// <param name="scenePath">The scene path to validate</param>
+    /// <param name="scenePath">A res:// or project-relative path. Null, empty or whitespace is accepted and skips validation.</param>
     /// <param name="projectRoot">The project root directory</param>
-    /// <exception cref="ArgumentException">Thrown if scene path is invalid</exception>
+    /// <exception cref="ArgumentException">Thrown if the path resolves outside the project root</exception>
+    /// <exception cref="FileNotFoundException">Thrown if the resolved file does not exist</exception>
     public void ValidateScenePath(string? scenePath, string projectRoot)
     {
         if (string.IsNullOrWhiteSpace(scenePath))
@@ -44,39 +46,7 @@ public sealed record GodotExecutable
             return; // No scene specified, use default
         }
 
-        // Normalize path separators and ensure it's relative
-        var normalized = scenePath.Replace('\\', '/');
-
-        // Check for path traversal attempts
-        if (normalized.StartsWith("../", StringComparison.Ordinal) ||
-            normalized.StartsWith("..\\", StringComparison.Ordinal) ||
-            normalized.Contains("/../") ||
-            normalized.Contains("\\..\\") ||
-            normalized.StartsWith("/") ||
-            normalized.StartsWith("\\"))
-        {
-            throw new ArgumentException(
-                $"Scene path must be project-relative and cannot contain '..' or absolute paths: '{scenePath}'",
-                nameof(scenePath));
-        }
-
-        // Ensure the scene file exists within the project
-        var fullScenePath = System.IO.Path.GetFullPath(System.IO.Path.Combine(projectRoot, normalized));
-        var projectRootFull = System.IO.Path.GetFullPath(projectRoot);
-
-        if (!fullScenePath.StartsWith(projectRootFull, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ArgumentException(
-                $"Scene path must be within project directory: '{scenePath}' is outside '{projectRoot}'",
-                nameof(scenePath));
-        }
-
-        if (!File.Exists(fullScenePath))
-        {
-            throw new FileNotFoundException(
-                $"Scene file not found: '{fullScenePath}'",
-                fullScenePath);
-        }
+        HeadlessRunner.ValidateResourcePath(new GodotProject(projectRoot), scenePath);
     }
 
     public static GodotExecutable? Locate()
