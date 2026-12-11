@@ -25,6 +25,8 @@ public sealed class RunToolsTests : IDisposable
     private readonly string _projectRoot;
     private readonly string _fakeGodot;
     private readonly string _unlistedGodot;
+    private readonly string _recordingGodot;
+    private readonly string _argsFile;
 
     public RunToolsTests()
     {
@@ -35,14 +37,23 @@ public sealed class RunToolsTests : IDisposable
 
         _fakeGodot = Path.Combine(_tempRoot, "fake-godot.sh");
         _unlistedGodot = Path.Combine(_tempRoot, "not-allowlisted");
+        _recordingGodot = Path.Combine(_tempRoot, "recording-godot.sh");
+        _argsFile = Path.Combine(_tempRoot, "args.txt");
         File.WriteAllText(_fakeGodot, OperatingSystem.IsWindows() ? "" : SleepScript.Replace("\r\n", "\n"));
         File.WriteAllText(_unlistedGodot, "");
+        File.WriteAllText(_recordingGodot, OperatingSystem.IsWindows() ? "" : RecordArgsScript(_argsFile));
         if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(_fakeGodot, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             File.SetUnixFileMode(_unlistedGodot, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            File.SetUnixFileMode(_recordingGodot, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
     }
+
+    /// <summary>
+    /// A shell script that writes its arguments, one per line, to <paramref name="argsFile"/> and exits at once.
+    /// </summary>
+    private static string RecordArgsScript(string argsFile) => $"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{argsFile}'\n";
 
     public void Dispose()
     {
@@ -137,6 +148,112 @@ public sealed class RunToolsTests : IDisposable
 
         Assert.True(result.TimedOut);
         Assert.True(result.DurationSeconds < 20);
+    }
+
+    [Fact]
+    public async Task RunHeadless_QuitAfterFrames_AppendsQuitAfterArgument()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        ExecutableAllowlist.Initialize([_recordingGodot]);
+        var tools = CreateTools(_recordingGodot, timeoutSeconds: 10);
+
+        var result = await tools.RunHeadless(quitAfterFrames: 600);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(
+            ["--headless", "--path", Path.GetFullPath(_projectRoot), "--quit-after", "600"],
+            File.ReadAllLines(_argsFile));
+    }
+
+    [Fact]
+    public async Task RunHeadless_WithoutQuitAfterFrames_OmitsQuitAfterArgument()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        ExecutableAllowlist.Initialize([_recordingGodot]);
+        var tools = CreateTools(_recordingGodot, timeoutSeconds: 10);
+
+        await tools.RunHeadless();
+
+        Assert.DoesNotContain("--quit-after", File.ReadAllLines(_argsFile));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(100_001)]
+    public async Task RunHeadless_QuitAfterFramesOutOfRange_ThrowsBeforeLaunch(int frames)
+    {
+        ExecutableAllowlist.Initialize([_recordingGodot]);
+        var tools = CreateTools(_recordingGodot, timeoutSeconds: 10);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => tools.RunHeadless(quitAfterFrames: frames));
+        Assert.False(File.Exists(_argsFile));
+    }
+
+    [Fact]
+    public async Task RunScript_RunsScriptAsScriptArgument()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(Path.Combine(_projectRoot, "tools"));
+        File.WriteAllText(Path.Combine(_projectRoot, "tools", "smoke.gd"), "extends SceneTree\n");
+        ExecutableAllowlist.Initialize([_recordingGodot]);
+        var tools = CreateTools(_recordingGodot, timeoutSeconds: 10);
+
+        var result = await tools.RunScript("res://tools/smoke.gd");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(
+            ["--headless", "--path", Path.GetFullPath(_projectRoot), "--script", "res://tools/smoke.gd"],
+            File.ReadAllLines(_argsFile));
+    }
+
+    [Theory]
+    [InlineData("res://../outside.gd")]
+    [InlineData("res://tools/../../outside.gd")]
+    public async Task RunScript_PathOutsideProject_ThrowsBeforeLaunch(string scriptPath)
+    {
+        // The file exists next to the project, so only the containment check can reject it.
+        File.WriteAllText(Path.Combine(_tempRoot, "outside.gd"), "extends SceneTree\n");
+        ExecutableAllowlist.Initialize([_recordingGodot]);
+        var tools = CreateTools(_recordingGodot, timeoutSeconds: 10);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => tools.RunScript(scriptPath));
+        Assert.False(File.Exists(_argsFile));
+    }
+
+    [Theory]
+    [InlineData("tools/smoke.gd")]
+    [InlineData("/etc/passwd")]
+    [InlineData("")]
+    public async Task RunScript_PathNotResPrefixed_ThrowsBeforeLaunch(string scriptPath)
+    {
+        ExecutableAllowlist.Initialize([_recordingGodot]);
+        var tools = CreateTools(_recordingGodot, timeoutSeconds: 10);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => tools.RunScript(scriptPath));
+        Assert.False(File.Exists(_argsFile));
+    }
+
+    [Fact]
+    public async Task RunScript_MissingScript_ThrowsFileNotFound()
+    {
+        ExecutableAllowlist.Initialize([_recordingGodot]);
+        var tools = CreateTools(_recordingGodot, timeoutSeconds: 10);
+
+        await Assert.ThrowsAsync<FileNotFoundException>(() => tools.RunScript("res://missing.gd"));
+        Assert.False(File.Exists(_argsFile));
     }
 
     private RunTools CreateTools(string godotPath, int timeoutSeconds)

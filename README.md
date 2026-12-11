@@ -67,7 +67,7 @@ MCP clients start the server for you, so you normally never run it by hand. To c
 dotnet run --project src/GodotMcp.Server -c Release -- /path/to/your/godot/project
 ```
 
-The `WARNING: No executable allowlist configured` line is expected. The allowlist only gates the run tools (`godot_run_headless`, `godot_import_resources`); the analysis tools do not need it. To enable those, pass `--allowlist-executable=/path/to/godot`.
+The `WARNING: No executable allowlist configured` line is expected. The allowlist only gates the run tools (`godot_run_headless`, `godot_run_script`, `godot_import_resources`); the analysis tools do not need it. To enable those, pass `--allowlist-executable=/path/to/godot`.
 
 ### 3. Connect a client
 
@@ -414,7 +414,8 @@ List the external resources a scene directly references (not transitive dependen
 | `godot_write_resource` | Write a `.tres`/`.tscn` file, validated as Godot resource text before saving |
 | `godot_resource_summary` | Structure of a resource file: descriptor, sections, external references |
 | `godot_binary_info` | Locate the installed `godot` binary and report its version |
-| `godot_run_headless` | Run the project (or a scene) headlessly, return exit code and output |
+| `godot_run_headless` | Run the project (or a scene) headlessly, return exit code and output. Optional `quitAfterFrames` (1-100000) passes `--quit-after` so a scene can be smoke-tested without waiting for the timeout |
+| `godot_run_script` | Run a GDScript headlessly (`godot --headless --script`), return exit code and output. `scriptPath` must be a `res://` path inside the project |
 | `godot_import_resources` | Run `godot --headless --import` to (re)import project resources |
 
 ### Analysis tools
@@ -485,7 +486,7 @@ or `format=mermaid` for a paste-ready graph where signal connections appear as d
 
 ## Headless execution
 
-`godot_run_headless`, `godot_import_resources` and `godot_binary_info` launch the real `godot` binary with `--headless`. Nothing else in the server needs it. The same code is available to .NET callers as `HeadlessRunner`.
+`godot_run_headless`, `godot_run_script`, `godot_import_resources` and `godot_binary_info` launch the real `godot` binary with `--headless`. Nothing else in the server needs it. The same code is available to .NET callers as `HeadlessRunner`.
 
 ### How the binary is located
 
@@ -583,6 +584,7 @@ Console.WriteLine($"scene: exit={scene.ExitCode} succeeded={scene.Succeeded}");
 | Entry point | How to set the timeout | Default |
 | --- | --- | --- |
 | `godot_run_headless` | `timeoutSeconds` argument | 60 s, clamped to 1-600 |
+| `godot_run_script` | `timeoutSeconds` argument | 60 s, clamped to 1-600 |
 | `godot_import_resources` | not configurable | 120 s |
 | `HeadlessRunner` (.NET) | `DefaultTimeout` property | 2 min |
 

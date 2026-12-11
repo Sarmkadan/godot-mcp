@@ -1,3 +1,4 @@
+using System.Globalization;
 using GodotMcp.Core.Project;
 
 namespace GodotMcp.Core.Editor;
@@ -76,7 +77,7 @@ public sealed class HeadlessRunner(GodotProject project, GodotExecutable executa
     public Task<GodotRunResult> QuitAfterFramesAsync(int frames, CancellationToken cancellationToken = default)
     {
         return Executable.RunAsync(
-            ["--headless", "--path", Project.RootPath, "--quit-after", frames.ToString()],
+            ["--headless", "--path", Project.RootPath, "--quit-after", frames.ToString(CultureInfo.InvariantCulture)],
             Project.RootPath,
             DefaultTimeout,
             null,
