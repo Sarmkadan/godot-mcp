@@ -96,6 +96,11 @@ public sealed class PathResolver
         }
 
         var relative = Path.GetRelativePath(_rootPath, absolutePathNormalized);
+        if (relative == ".")
+        {
+            return "res://";
+        }
+
         return "res://" + relative.Replace(Path.DirectorySeparatorChar, '/');
     }
 
@@ -128,7 +133,9 @@ public sealed class PathResolver
 
         if (normalized.Contains("/../") ||
             normalized.StartsWith("../", StringComparison.Ordinal) ||
-            normalized.StartsWith("..\\", StringComparison.Ordinal))
+            normalized.StartsWith("..\\", StringComparison.Ordinal) ||
+            normalized == ".." ||
+            normalized.EndsWith("/..", StringComparison.Ordinal))
         {
             return false;
         }

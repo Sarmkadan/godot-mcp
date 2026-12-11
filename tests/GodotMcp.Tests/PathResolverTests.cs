@@ -160,4 +160,85 @@ public sealed class PathResolverTests : IDisposable
         Assert.Equal(_tempDir, rootPath);
         Assert.StartsWith(_tempDir, rootPath);
     }
+
+    [Fact]
+    public void Resolve_AbsoluteSiblingPrefixDirectory_ThrowsArgumentException()
+    {
+        // Arrange: "<root>2" shares the root as a string prefix but is a different directory
+        var siblingPath = Path.Combine(_tempDir + "2", "a.tscn");
+
+        // Act & Assert
+        var exception = Assert.Throws<ArgumentException>(() => _resolver.Resolve(siblingPath));
+        Assert.Contains("outside the project root", exception.Message);
+    }
+
+    [Fact]
+    public void Resolve_ResPathEscapingAfterNestedParent_ThrowsArgumentException()
+    {
+        // Arrange
+        var maliciousPath = "res://a/../../x";
+
+        // Act & Assert
+        var exception = Assert.Throws<ArgumentException>(() => _resolver.Resolve(maliciousPath));
+        Assert.Contains("outside the project root", exception.Message);
+    }
+
+    [Fact]
+    public void Resolve_BackslashTraversal_ThrowsArgumentException()
+    {
+        // Arrange: backslashes are treated as separators, so this is the same as res://../x
+        var maliciousPath = "res://..\\x";
+
+        // Act & Assert
+        var exception = Assert.Throws<ArgumentException>(() => _resolver.Resolve(maliciousPath));
+        Assert.Contains("outside the project root", exception.Message);
+    }
+
+    [Fact]
+    public void Resolve_ResRootAlone_ReturnsProjectRoot()
+    {
+        // Act
+        var absolutePath = _resolver.Resolve("res://");
+
+        // Assert
+        Assert.Equal(_tempDir, absolutePath);
+    }
+
+    [Fact]
+    public void ToResPath_ProjectRootItself_ReturnsResRoot()
+    {
+        // Act
+        var resPath = _resolver.ToResPath(_tempDir);
+
+        // Assert
+        Assert.Equal("res://", resPath);
+    }
+
+    [Fact]
+    public void Resolve_RootWithTrailingSeparator_ResolvesInsideRoot()
+    {
+        // Arrange
+        var resolver = new PathResolver(_tempDir + Path.DirectorySeparatorChar);
+        var siblingPath = Path.Combine(_tempDir + "2", "a.tscn");
+
+        // Act
+        var absolutePath = resolver.Resolve("res://scripts/player.gd");
+
+        // Assert
+        Assert.Equal(Path.Combine(_tempDir, "scripts", "player.gd"), absolutePath);
+        Assert.Equal("res://", resolver.ToResPath(_tempDir));
+        Assert.Throws<ArgumentException>(() => resolver.Resolve(siblingPath));
+    }
+
+    [Theory]
+    [InlineData("a/..")]
+    [InlineData("res://a/..")]
+    [InlineData("..")]
+    [InlineData("res://..")]
+    public void IsPathSafe_TrailingParentSegment_ReturnsFalse(string path)
+    {
+        // Act & Assert
+        Assert.False(_resolver.IsPathSafe(path));
+        Assert.False(PathResolver.IsTraversalFree(path));
+    }
 }
