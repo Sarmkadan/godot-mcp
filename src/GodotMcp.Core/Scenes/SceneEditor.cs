@@ -520,8 +520,10 @@ public sealed class SceneEditor
         section.SetAttribute("id", new GodotString(id));
         var lastExt = Document.Sections.FindLastIndex(s => s.Name == "ext_resource");
         Document.Sections.Insert(lastExt >= 0 ? lastExt + 1 : 0, section);
-        var loadSteps = (Document.Descriptor.GetAttributeInt("load_steps") ?? 1) + 1;
-        Document.Descriptor.SetAttribute("load_steps", new GodotInt(loadSteps));
+        if (Document.Descriptor.GetAttributeInt("load_steps") is { } loadSteps)
+        {
+            Document.Descriptor.SetAttribute("load_steps", new GodotInt(loadSteps + 1));
+        }
         return id;
     }
 
