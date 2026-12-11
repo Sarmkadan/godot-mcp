@@ -152,7 +152,27 @@ public sealed partial class GodotProject
     public TscnDocument LoadDocument(string resPath) => TscnParser.ParseFile(ResolveResPath(resPath));
 
     public void SaveDocument(string resPath, TscnDocument document) =>
-        File.WriteAllText(ResolveResPath(resPath), document.Serialize());
+        AtomicFile.WriteAllText(ResolveResPath(resPath), document.Serialize());
+
+    /// <summary>
+    /// Parses <paramref name="content"/> as Godot text resource and atomically writes it verbatim to a .tscn or .tres file.
+    /// Nothing is written when the content does not parse. Missing parent directories are created.
+    /// </summary>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="resPath"/> does not end in .tscn or .tres (case-insensitive).</exception>
+    public TscnDocument WriteResourceText(string resPath, string content)
+    {
+        var absolute = ResolveResPath(resPath);
+        var extension = Path.GetExtension(absolute);
+        if (!extension.Equals(".tscn", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".tres", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException($"Only .tscn and .tres files can be written: {resPath}", nameof(resPath));
+        }
+
+        var document = TscnParser.Parse(content);
+        Directory.CreateDirectory(Path.GetDirectoryName(absolute)!);
+        AtomicFile.WriteAllText(absolute, content);
+        return document;
+    }
 
     public SceneTree LoadScene(string resPath) => SceneTreeBuilder.Build(LoadDocument(resPath), resPath);
 

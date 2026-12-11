@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using GodotMcp.Core.Parsing;
 using GodotMcp.Core.Project;
 using GodotMcp.Server;
 using ModelContextProtocol.Server;
@@ -103,14 +102,12 @@ public sealed class ResourceTools(ProjectLocator locator)
     public string ReadResource([Description("Resource path as res:// or project-relative")] string resourcePath, string? projectPath = null) =>
         File.ReadAllText(locator.Resolve(projectPath).ResolveResPath(resourcePath));
 
+    /// <exception cref="ArgumentException">Thrown when resourcePath does not end in .tscn or .tres. Nothing is written in that case.</exception>
     [McpServerTool(Name = "godot_write_resource"), Description("Write text content to a .tres/.tscn file; the content is validated as Godot resource text before saving.")]
     public MutationResult WriteResource(string resourcePath, [Description("Full file content in Godot text-resource format")] string content, string? projectPath = null)
     {
         var project = locator.Resolve(projectPath);
-        var document = TscnParser.Parse(content);
-        var absolute = project.ResolveResPath(resourcePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(absolute)!);
-        File.WriteAllText(absolute, content);
+        var document = project.WriteResourceText(resourcePath, content);
         return new MutationResult(true, resourcePath, $"Wrote {document.Sections.Count + 1} sections ({document.Descriptor.Name})");
     }
 
