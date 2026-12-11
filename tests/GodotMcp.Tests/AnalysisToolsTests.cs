@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using GodotMcp.Core.Project;
 using GodotMcp.Core.Scenes;
 using GodotMcp.Server;
 using GodotMcp.Server.Tools;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace GodotMcp.Tests
@@ -25,14 +27,16 @@ namespace GodotMcp.Tests
             // The repository contains a minimal sample project under examples/sample-project.
             // Resolve it to an absolute path so the tests work regardless of the current
             // working directory.
-            var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+            var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
             _sampleProjectPath = Path.Combine(repoRoot, "examples", "sample-project");
 
             if (!Directory.Exists(_sampleProjectPath))
+            {
                 throw new InvalidOperationException($"Sample project not found at '{_sampleProjectPath}'");
+            }
 
-            var locator = new ProjectLocator();
-            _tools = new AnalysisTools(locator);
+            var locator = new ProjectLocator(_sampleProjectPath);
+            _tools = new AnalysisTools(locator, Options.Create(new ProjectAnalyzerOptions()));
         }
 
         public void Dispose()
@@ -68,7 +72,7 @@ namespace GodotMcp.Tests
         public void ValidateScene_Returns_Valid_Json()
         {
             // Pick the first scene in the sample project.
-            var project = new ProjectLocator().Resolve(_sampleProjectPath);
+            var project = new ProjectLocator(_sampleProjectPath).Resolve(_sampleProjectPath);
             var scenePath = project.FindScenes().FirstOrDefault()
                 ?? throw new InvalidOperationException("No .tscn files in sample project");
 
@@ -98,7 +102,7 @@ namespace GodotMcp.Tests
         [Fact]
         public void LintScene_Returns_Valid_Json()
         {
-            var project = new ProjectLocator().Resolve(_sampleProjectPath);
+            var project = new ProjectLocator(_sampleProjectPath).Resolve(_sampleProjectPath);
             var scenePath = project.FindScenes().FirstOrDefault()
                 ?? throw new InvalidOperationException("No .tscn files in sample project");
 
@@ -126,12 +130,8 @@ namespace GodotMcp.Tests
         [Fact]
         public void FindScriptUsages_Returns_Valid_Json()
         {
-            // Use a script that is guaranteed to exist in the sample project.
-            var project = new ProjectLocator().Resolve(_sampleProjectPath);
-            var scriptPath = project.FindScripts().FirstOrDefault()
-                ?? throw new InvalidOperationException("No scripts in sample project");
-
-            var result = _tools.FindScriptUsages(scriptPath, _sampleProjectPath);
+            // The sample project contains no scripts, so query a script path that no scene references.
+            var result = _tools.FindScriptUsages("res://player.gd", _sampleProjectPath);
             var doc = ParseJson(result);
 
             Assert.Equal(JsonValueKind.Array, doc.RootElement.ValueKind);
@@ -146,7 +146,7 @@ namespace GodotMcp.Tests
         [Fact]
         public void SceneDiagram_Returns_Valid_Json()
         {
-            var project = new ProjectLocator().Resolve(_sampleProjectPath);
+            var project = new ProjectLocator(_sampleProjectPath).Resolve(_sampleProjectPath);
             var scenePath = project.FindScenes().FirstOrDefault()
                 ?? throw new InvalidOperationException("No .tscn files in sample project");
 
@@ -160,7 +160,7 @@ namespace GodotMcp.Tests
         [Fact]
         public void SceneDependencies_Returns_Valid_Json()
         {
-            var project = new ProjectLocator().Resolve(_sampleProjectPath);
+            var project = new ProjectLocator(_sampleProjectPath).Resolve(_sampleProjectPath);
             var scenePath = project.FindScenes().FirstOrDefault()
                 ?? throw new InvalidOperationException("No .tscn files in sample project");
 
@@ -180,19 +180,18 @@ namespace GodotMcp.Tests
         [Fact]
         public void NonExistentProjectPath_Throws()
         {
-            var bogusPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
-            var ex = Assert.Throws<ArgumentException>(() => _tools.FindNodes(projectPath: bogusPath));
+            // Inside the allowed root, but no project.godot there.
+            var bogusPath = Path.Combine(_sampleProjectPath, Guid.NewGuid().ToString("N"));
+            var ex = Assert.Throws<FileNotFoundException>(() => _tools.FindNodes(type: "Node2D", projectPath: bogusPath));
             Assert.Contains("project", ex.Message, StringComparison.OrdinalIgnoreCase);
         }
 
         [Fact]
         public void PathOutsideAllowedRoot_Throws()
         {
-            // The server does not impose a specific allowlist for project paths, but we
-            // still verify that a clearly invalid absolute path is rejected by the
-            // underlying ProjectLocator.
+            // Paths outside the allowed project roots are rejected by ProjectLocator.
             var outsidePath = Path.GetPathRoot(Environment.CurrentDirectory) ?? "/";
-            var ex = Assert.Throws<ArgumentException>(() => _tools.ValidateProject(outsidePath));
+            var ex = Assert.Throws<UnauthorizedAccessException>(() => _tools.ValidateProject(outsidePath));
             Assert.Contains("project", ex.Message, StringComparison.OrdinalIgnoreCase);
         }
     }
