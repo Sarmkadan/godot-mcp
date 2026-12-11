@@ -507,7 +507,13 @@ public sealed class SceneEditor
         var index = Document.ExtResources.Count() + 1;
         // Extract filename safely from the resolved path to avoid directory traversal in the ID
         var fileName = Path.GetFileNameWithoutExtension(resolvedPath).ToLowerInvariant();
+        var takenIds = Document.ExtResources.Select(s => s.GetAttributeString("id")).ToHashSet();
         var id = $"{index}_{fileName}";
+        while (takenIds.Contains(id))
+        {
+            index++;
+            id = $"{index}_{fileName}";
+        }
         var section = new TscnSection("ext_resource");
         section.SetAttribute("type", new GodotString(type));
         section.SetAttribute("path", new GodotString(resPath));
